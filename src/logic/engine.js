@@ -205,6 +205,24 @@ export function startManualPregnancy(k, iso, count = 1, sexes = [], secondName =
     return true;
 }
 
+// Editing a running pregnancy: number of babies (1-4) and each baby's sex. Existing sexes are kept when the count changes.
+export function setFetusCount(k, count) {
+    const e = ent(k);
+    if (!e.pregnant) return false;
+    const n = Math.max(1, Math.min(4, Math.floor(Number(count)) || 1));
+    e.fetusSex = Array.from({ length: n }, (_, i) => (e.fetusSex[i] === 'M' || e.fetusSex[i] === 'F' ? e.fetusSex[i] : Math.random() < 0.5 ? 'M' : 'F'));
+    e.fetusCount = n;
+    e.babyNames = (e.babyNames || []).slice(0, n);
+    if (e.health.fetal && e.health.fetal.baby >= n) e.health.fetal.baby = n - 1;
+    return true;
+}
+export function setFetusSex(k, i, sex) {
+    const e = ent(k);
+    if (!e.pregnant || i < 0 || i >= e.fetusCount || (sex !== 'M' && sex !== 'F')) return false;
+    e.fetusSex[i] = sex;
+    return true;
+}
+
 function addChildren(k, items, via, method) {
     const fam = C().family, e = ent(k), ids = [];
     const other = H.secondParentName(k);

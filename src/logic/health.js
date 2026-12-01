@@ -296,6 +296,9 @@ export const feelFor = k => feelNow(k, baseState(k));
 export function haltReason(k) {
     const c = C(), o = k === 'user' ? 'char' : 'user', m = c.entities[o];
     if (!S().haltAlphaRut || PHYS[c.physiology[k]]?.role !== 'alpha' || PHYS[c.physiology[o]]?.role !== 'omega' || !m) return null;
-    return m.pregnant ? 'pregnant' : m.egg.stage !== 'none' ? 'carrying eggs' : m.postpartumDays > 0 ? 'recovering' : null;
+    // A pregnancy or clutch nobody knows about yet must not change anything the story can see (the alpha's rut keeps running,
+    // and the prompt never says why it would stop). The hold only starts once the omega's condition is known in the story.
+    const eggsVisible = m.known || ['incubating', 'hatch_due'].includes(m.egg.stage);
+    return m.pregnant ? (m.known ? 'pregnant' : null) : m.egg.stage !== 'none' ? (eggsVisible ? 'carrying eggs' : null) : m.postpartumDays > 0 ? 'recovering' : null;
 }
 export const rutHalted = k => haltReason(k) !== null;
