@@ -110,6 +110,15 @@ function complicationRows(k) {
     return rows.length ? `<div class="ovr-btns">${rows.join('')}</div>` : '';
 }
 
+// Editable pregnancy fields (weeks, number of babies, each baby's sex). Shared by the panel and the wand quick menu so both edit the same state.
+function pregEditFields(k) {
+    const e = C().entities[k], out = [];
+    out.push(`<label class="ovr-field"><span>Weeks</span><input type="number" class="text_pole" data-ent="${k}" data-f="weeks" min="0" max="60" value="${E.weeksOf(e)}"></label>`);
+    out.push(`<label class="ovr-field"><span>Babies</span><input type="number" class="text_pole" data-ent="${k}" data-f="fetusCount" min="1" max="4" value="${e.fetusCount}"></label>`);
+    for (let i = 0; i < e.fetusCount; i++) out.push(`<label class="ovr-field"><span>Baby ${i + 1} sex</span><select class="text_pole" data-ent="${k}" data-fsex="${i}"><option value="F" ${e.fetusSex[i] !== 'M' ? 'selected' : ''}>Girl</option><option value="M" ${e.fetusSex[i] === 'M' ? 'selected' : ''}>Boy</option></select></label>`);
+    return out;
+}
+
 function card(k) {
     const c = C(), e = c.entities[k], ph = E.phase(k), phys = PHYS[c.physiology[k]], s = S(), h = e.health, prac = H.practitioner(), ep_ = H.era();
     const live = c.repro[k] !== 'oviposition', carrying = E.isCarrying(e);
@@ -175,7 +184,7 @@ function card(k) {
     const f = [];
     if (!carrying && !e.postpartumDays) f.push(`<label class="ovr-field"><span>Cycle day</span><input type="number" class="text_pole" data-ent="${k}" data-f="cycleDay" min="1" max="${s.cycleLength}" value="${e.cycleDay}"></label>`);
     if (e.pregnant) {
-        f.push(`<label class="ovr-field"><span>Weeks</span><input type="number" class="text_pole" data-ent="${k}" data-f="weeks" min="0" max="60" value="${E.weeksOf(e)}"></label>`);
+        f.push(...pregEditFields(k));
         f.push(`<label class="ovr-field"><span>Delivery method</span><select class="text_pole" data-ent="${k}" data-path="deliveryMethod"><option value="natural" ${e.deliveryMethod === 'natural' ? 'selected' : ''}>Natural</option><option value="csection" ${e.deliveryMethod === 'csection' ? 'selected' : ''}>C-section</option></select></label>`);
     }
     if (e.pregnant) {
@@ -387,6 +396,12 @@ export function mount() {
         const el = e.currentTarget, ent = C().entities[el.dataset.ent], n = Math.max(0, Math.floor(Number(el.value) || 0));
         if (el.dataset.f === 'cycleDay') ent.cycleDay = Math.min(S().cycleLength, Math.max(1, n));
         if (el.dataset.f === 'weeks') ent.days = n * 7;
+        if (el.dataset.f === 'fetusCount') E.setFetusCount(el.dataset.ent, n);
+        saveC(); refresh();
+    });
+    onDoc('change', '[data-ent][data-fsex]', e => {
+        const el = e.currentTarget;
+        E.setFetusSex(el.dataset.ent, +el.dataset.fsex, el.value);
         saveC(); refresh();
     });
     onDoc('change', '[data-baby]', e => {
@@ -560,18 +575,40 @@ const conOptions = cur => Object.keys(CONTRA).map(id => `<option value="${id}" $
 // What to tell the user after a child is added (children past the baby-care age live in the older children list).
 const childAdded = b => (b.grown ? `Added ${labelOf(b)} (${ageWords(b.age)}) to the older children: past the baby-care age of ${ageWords(S().babyMaxAgeDays)}` : `Added ${labelOf(b)}`);
 
+// What the wand shows follows the same rules as the chat infoblock: a pregnancy or clutch nobody knows about stays an
+// ordinary-looking cycle unless "Show hidden pregnancies" is on (or the story already knows).
+const isSecret = e => !S().infoblockShowHidden && !e.known && (e.pregnant || (e.egg.stage !== 'none' && !['incubating', 'hatch_due'].includes(e.egg.stage)));
+
 function quickCard(k) {
     const s = S(), c = C(), e = c.entities[k], phys = PHYS[c.physiology[k]], ph = E.phase(k), L = s.cycleLength, era = H.era();
-    const paused = E.isCarrying(e) || e.postpartumDays > 0;
-    const cycle = paused
-        ? `<small class="ovr-dim">Cycle paused: ${esc(ph.label)}</small>`
-        : `<div class="ovr-inline ovr-stepper"><span>Cycle day</span><div class="menu_button ovr-btn" data-act="qcycle" data-k="${k}" data-n="-1">&minus;</div><input type="number" class="text_pole ovr-small" data-ent="${k}" data-f="cycleDay" min="1" max="${Math.max(L, e.cycleDay)}" value="${e.cycleDay}"><small>/ ${L}</small><div class="menu_button ovr-btn" data-act="qcycle" data-k="${k}" data-n="1">+</div></div><small class="ovr-dim">${esc(ph.label)}</small>`;
-    const test = era.test ? `<div class="menu_button ovr-btn" data-act="test" data-k="${k}"><i class="fa-solid fa-vial"></i> Take ${esc(era.test.name)}</div>` : `<div class="menu_button ovr-btn" data-act="visit" data-k="${k}"><i class="fa-solid fa-user-doctor"></i> Visit ${esc(H.practitioner())}</div>`;
+    const carrying = E.isCarrying(e), secret = carrying && isSecret(e), prac = H.practitioner();
+    let cycle;
+    if (secret) {
+        const raw = e.cycleDay + (e.pregnant ? e.days : e.egg.carryDays), info = H.cycleInfo(k, raw), late = Math.max(0, raw - L);
+        cycle = `<div class="ovr-inline"><span>Cycle day</span><b>${Math.min(raw, L)}</b><small>/ ${L}</small></div><small class="ovr-dim">${late ? `${phys.role === 'omega' ? 'Heat' : 'Rut'} overdue ${late} d` : esc(info.label)}</small>`;
+    } else if (e.pregnant) {
+        const w = E.weeksOf(e), p = H.pregStatus(k);
+        cycle = `${bar(w, s.termWeeks, 'preg')}<small class="ovr-dim">Pregnant: week ${w} of ${s.termWeeks} · trimester ${E.trimester(w)} · ${e.known ? 'known in story' : 'hidden in story'}</small>
+            <small>Babies: <b>${e.fetusCount}</b> (${e.health.confirm.count ? 'confirmed' : 'not confirmed'}) · sex: <b>${esc(e.fetusSex.map(sexWord).join(', '))}</b> (${e.health.confirm.sex ? 'confirmed' : 'not confirmed'}) · due ${E.dueDate(e) !== null ? esc(showDate(E.dueDate(e))) : `in ${Math.max(0, s.termWeeks - p.week)} weeks`}</small>
+            ${grid(...pregEditFields(k))}`;
+    } else if (e.egg.stage !== 'none') {
+        cycle = `<small class="ovr-dim">${esc(ph.label)}</small><small>${e.egg.count} eggs${e.egg.laid ? `, ${e.egg.laid} laid` : ''} · ${e.known ? 'known in story' : 'hidden in story'}</small>`;
+    } else if (e.postpartumDays > 0) {
+        cycle = `<small class="ovr-dim">Cycle paused: ${esc(ph.label)}</small>`;
+    } else {
+        cycle = `<div class="ovr-inline ovr-stepper"><span>Cycle day</span><div class="menu_button ovr-btn" data-act="qcycle" data-k="${k}" data-n="-1">&minus;</div><input type="number" class="text_pole ovr-small" data-ent="${k}" data-f="cycleDay" min="1" max="${Math.max(L, e.cycleDay)}" value="${e.cycleDay}"><small>/ ${L}</small><div class="menu_button ovr-btn" data-act="qcycle" data-k="${k}" data-n="1">+</div></div><small class="ovr-dim">${esc(ph.label)}</small>`;
+    }
+    const btn = (act, label) => `<div class="menu_button ovr-btn" data-act="${act}" data-k="${k}">${label}</div>`;
+    const b = [];
+    if (era.test) b.push(btn('test', `<i class="fa-solid fa-vial"></i> Take ${esc(era.test.name)}`));
+    else b.push(btn('visit', `<i class="fa-solid fa-user-doctor"></i> Visit ${esc(prac)}`));
+    if (carrying && !secret && !e.known) b.push(btn('reveal', 'Reveal in story'));
+    if (e.pregnant && !secret) b.push(btn('birth', e.deliveryMethod === 'csection' ? 'Give birth (C-section)' : 'Give birth'));
     return `<div class="ovr-card ovr-qcard"><div class="ovr-card-head"><div><b>${esc(nameOf(k))}</b> <span class="ovr-pill">${phys.label}</span></div></div>
         ${cycle}
         <label class="ovr-row"><span>Contraception</span><select class="text_pole" data-c="contraception.${k}">${conOptions(c.contraception[k])}</select></label>
         <div class="ovr-switches"><label class="ovr-switch"><input type="checkbox" data-c="suppressants.${k}" ${c.suppressants[k] ? 'checked' : ''}><span class="ovr-slider"></span><span class="ovr-switch-label">Heat/rut suppressants</span></label></div>
-        <div class="ovr-btns">${test}</div></div>`;
+        <div class="ovr-btns">${b.join('')}</div></div>`;
 }
 
 function quickHtml() {
